@@ -47,12 +47,12 @@ ads; no implementation can guarantee an approval outcome.
 
 Vercel Speed Insights is included for production deployments; enable it in the
 Vercel project dashboard to review real-user performance and Core Web Vitals.
-Google Tag Manager is optional. Create a web container, configure the GA4
-Measurement ID as a Google tag in that container, set `NEXT_PUBLIC_GTM_ID` in
-the deployment environment, and redeploy. The GTM container loads only after a
-visitor opts into analytics; visitors can change that choice in the footer.
-Until a valid container ID is configured, GTM and Google Analytics do not load.
-Do not also install a separate copy of the same GA4 tag outside GTM.
+Google Tag Manager uses container `GTM-ND3TMVQM` by default across all routes.
+The container loads only after a visitor opts into analytics; visitors can
+change that choice in the footer. Set `NEXT_PUBLIC_GTM_ID` to a different
+container ID to override the default. Configure the GA4 Measurement ID as a
+Google tag in GTM, and do not also install a separate copy of the same GA4 tag
+outside GTM.
 
 ### Google Search Console
 

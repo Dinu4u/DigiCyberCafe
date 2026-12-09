@@ -3,7 +3,7 @@
 import Script from "next/script";
 import { useEffect, useState, useSyncExternalStore } from "react";
 
-const gtmId = process.env.NEXT_PUBLIC_GTM_ID?.trim();
+const gtmId = process.env.NEXT_PUBLIC_GTM_ID?.trim() || "GTM-ND3TMVQM";
 const consentStorageKey = "digicybercafe-analytics-consent";
 const preferencesEventName = "digicybercafe:open-analytics-preferences";
 
