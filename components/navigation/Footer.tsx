@@ -1,6 +1,5 @@
 import Link from "next/link";
 import { AD_CONFIG } from "@/config/adPolicy";
-import { AnalyticsPreferencesButton } from "@/components/analytics/AnalyticsPreferencesButton";
 
 const primaryLinks = [
   { href: "/tools", label: "Browse all tools" },
@@ -14,6 +13,7 @@ const legalLinks = [
   { href: "/about-us", label: "About" },
   { href: "/contact-us", label: "Contact" },
   { href: "/privacy-policy", label: "Privacy Policy" },
+  { href: "/refund-policy", label: "Refund & Cancellation Policy" },
   { href: "/terms-of-service", label: "Terms of Service" },
 ];
 
@@ -76,7 +76,6 @@ export function Footer() {
                   {label}
                 </Link>
               ))}
-              <AnalyticsPreferencesButton />
             </nav>
             <p className="text-xs text-slate-400">
               © {new Date().getFullYear()} DigiCyberCafe

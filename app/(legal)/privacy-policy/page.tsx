@@ -14,7 +14,7 @@ export default function PrivacyPolicyPage() {
       <BackToHome />
       <p className="text-sm font-medium uppercase tracking-wide text-emerald-800">Legal</p>
       <h1 className="mt-2 text-4xl font-semibold tracking-tight text-slate-900">Privacy Policy</h1>
-      <p className="mt-3 text-sm text-slate-500">Effective date: October 7, 2026</p>
+      <p className="mt-3 text-sm text-slate-500">Effective date: December 21, 2026</p>
       <div className="mt-8 space-y-7 leading-7 text-slate-600">
         <section>
           <h2 className="text-xl font-semibold text-slate-900">1. Operator and contact</h2>
@@ -73,12 +73,10 @@ export default function PrivacyPolicyPage() {
           <h2 className="text-xl font-semibold text-slate-900">5. Cookies, analytics, Google services, and advertising</h2>
           <p className="mt-2">
             Essential session or security technologies may be used for sign-in and
-            service operation. If a Google Tag Manager container is configured,
-            it and Google Analytics load only after you choose to allow analytics.
-            You can reject analytics or change your choice using Analytics
-            settings in the footer. If enabled, Google Analytics may use cookies
-            or similar technologies and process technical information such as
-            page views, device/browser details, and approximate location.
+            service operation. When you visit DigiCyberCafe, Google Tag Manager
+            and Google Analytics are enabled by default and may use cookies or
+            similar technologies to process technical information such as page
+            views, device/browser details, and approximate location.
             Google&apos;s data practices are described in its{" "}
             <a className="underline" href="https://policies.google.com/privacy" rel="noreferrer" target="_blank">
               Privacy Policy
