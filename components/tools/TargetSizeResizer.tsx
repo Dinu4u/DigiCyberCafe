@@ -177,12 +177,29 @@ export function TargetSizeResizer() {
 
     try {
       const fileData = await file.arrayBuffer();
-      if (isPdfFile && (typeof Worker === "undefined" || typeof OffscreenCanvas === "undefined")) {
+      if (isPdfFile) {
         const controller = new AbortController();
         cancelRef.current = controller;
         const { compressPdfMainThread } = await import("@/lib/pdf/targetSizeMainThreadPdf");
         try {
-          const fallbackResult = await compressPdfMainThread(fileData, targetKB, controller.signal, setProgress);
+          const assemblePdf = (pages: Uint8Array[], records: { width: number; height: number }[]) => new Promise<Uint8Array>((resolve, reject) => {
+            const worker = new Worker(new URL("../../lib/workers/targetSizeCompressor.worker.ts", import.meta.url), { type: "module" });
+            workerRef.current = worker;
+            const buffers = pages.map((page) => page.buffer.slice(page.byteOffset, page.byteOffset + page.byteLength) as ArrayBuffer);
+            worker.onmessage = ({ data }: MessageEvent<WorkerMessage>) => {
+              worker.terminate();
+              if (workerRef.current === worker) workerRef.current = null;
+              if (data.type === "success" && data.resultData) resolve(new Uint8Array(data.resultData));
+              else if (data.type === "failure") reject(new Error(data.message));
+              else reject(new Error("PDF assembly failed."));
+            };
+            worker.onerror = () => {
+              worker.terminate();
+              reject(new Error("PDF assembly worker stopped unexpectedly."));
+            };
+            worker.postMessage({ kind: "pdf-assembly", pages: buffers, records }, buffers);
+          });
+          const fallbackResult = await compressPdfMainThread(fileData, targetKB, controller.signal, setProgress, assemblePdf);
           if (controller.signal.aborted) return;
           const blob = new Blob([fallbackResult.resultData], { type: "application/pdf" });
           setResult({
@@ -198,7 +215,10 @@ export function TargetSizeResizer() {
           setResultUrl(resultUrlRef.current);
           setNotice(fallbackResult.resultData.byteLength / 1024 <= targetKB ? `Finished at ${(fallbackResult.resultData.byteLength / 1024).toFixed(1)} KB.` : "The browser could not meet the target size.");
         } catch (caught) {
-          if (!controller.signal.aborted) throw caught;
+          if (!controller.signal.aborted) {
+            setServerFallback(isPdfFile);
+            throw caught;
+          }
         } finally {
           cancelRef.current = null;
           setBusy(false);
@@ -243,7 +263,7 @@ export function TargetSizeResizer() {
       if (data.type === "failure") {
         setError(data.message);
         setCorruptFallback(data.kind === "corrupt");
-        if (data.kind === "decode") setServerFallback(isPdfFile);
+        if (isPdfFile) setServerFallback(true);
         return;
       }
       if (!(data.resultData instanceof ArrayBuffer) || !Number.isFinite(data.finalSizeKB) || !Number.isFinite(data.quality) || !data.mimeType) {
@@ -265,6 +285,7 @@ export function TargetSizeResizer() {
         setNotice("Compression cancelled.");
       } else {
         setError(caught instanceof Error ? caught.message : "The file could not be read in this browser.");
+        if (isPdfFile) setServerFallback(true);
       }
     }
   }
@@ -297,7 +318,19 @@ export function TargetSizeResizer() {
           const controller = new AbortController();
           cancelRef.current = controller;
           const { compressPdfMainThread } = await import("@/lib/pdf/targetSizeMainThreadPdf");
-          const fallback = await compressPdfMainThread(inputData, target, controller.signal, setProgress);
+          const assemblePdf = (pages: Uint8Array[], records: { width: number; height: number }[]) => new Promise<Uint8Array>((resolve, reject) => {
+            const worker = new Worker(new URL("../../lib/workers/targetSizeCompressor.worker.ts", import.meta.url), { type: "module" });
+            const buffers = pages.map((page) => page.buffer.slice(page.byteOffset, page.byteOffset + page.byteLength) as ArrayBuffer);
+            worker.onmessage = ({ data }: MessageEvent<WorkerMessage>) => {
+              worker.terminate();
+              if (data.type === "success" && data.resultData) resolve(new Uint8Array(data.resultData));
+              else if (data.type === "failure") reject(new Error(data.message));
+              else reject(new Error("PDF assembly failed."));
+            };
+            worker.onerror = () => { worker.terminate(); reject(new Error("PDF assembly worker stopped unexpectedly.")); };
+            worker.postMessage({ kind: "pdf-assembly", pages: buffers, records }, buffers);
+          });
+          const fallback = await compressPdfMainThread(inputData, target, controller.signal, setProgress, assemblePdf);
           if (controller.signal.aborted) throw new DOMException("Compression cancelled.", "AbortError");
           const blob = new Blob([fallback.resultData], { type: "application/pdf" });
           const url = URL.createObjectURL(blob);

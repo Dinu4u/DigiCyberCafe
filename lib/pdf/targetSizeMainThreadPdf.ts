@@ -1,4 +1,3 @@
-import { PDFDocument } from "pdf-lib";
 import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
 import { MIN_PDF_JPEG_QUALITY, MIN_PDF_RENDER_SCALE } from "@/lib/pdf/compressionSettings";
 
@@ -24,6 +23,7 @@ export async function compressPdfMainThread(
   targetSizeKB: number,
   signal: AbortSignal,
   onProgress: (message: PdfFallbackProgress) => void,
+  assemblePdf: (pages: Uint8Array[], records: PageRecord[]) => Promise<Uint8Array>,
 ) {
   const loadingTask = pdfjs.getDocument({ data: new Uint8Array(fileData), useWorkerFetch: false });
   onProgress({ type: "progress", stage: "reading", page: 0, totalPages: 0, percent: 0 });
@@ -49,14 +49,13 @@ export async function compressPdfMainThread(
   const startScale = Math.min(1.5, MAX_RENDER_EDGE / maxEdge, Math.sqrt(MAX_IMAGE_PIXELS / totalArea));
   const minimumScale = Math.min(MIN_PDF_RENDER_SCALE, startScale);
   let scale = startScale;
-  let canvases: HTMLCanvasElement[] = [];
   let bestPdf: Uint8Array | null = null;
   let bestQuality = MIN_PDF_JPEG_QUALITY;
 
   for (let attempt = 0; attempt < MAX_RESIZE_ATTEMPTS; attempt += 1) {
     throwIfCancelled(signal);
-    canvases = await renderPages(pages, records, scale, source.numPages, signal, onProgress);
-    const minimumPdf = await encodePdf(canvases, records, MIN_PDF_JPEG_QUALITY, source.numPages, signal, onProgress);
+    const pageImages = await renderPages(pages, records, scale, MIN_PDF_JPEG_QUALITY, source.numPages, signal, onProgress);
+    const minimumPdf = await assemblePdf(pageImages, records);
     if (minimumPdf.byteLength <= targetSizeKB * 1024) {
       bestPdf = minimumPdf;
       break;
@@ -64,8 +63,6 @@ export async function compressPdfMainThread(
     const scaleFactor = Math.sqrt((targetSizeKB * 1024) / minimumPdf.byteLength) * 0.95;
     const nextScale = Math.max(minimumScale, scale * scaleFactor);
     if (nextScale >= scale) break;
-    clearCanvases(canvases);
-    canvases = [];
     scale = nextScale;
   }
 
@@ -76,7 +73,8 @@ export async function compressPdfMainThread(
   for (let iteration = 0; iteration < QUALITY_ITERATIONS; iteration += 1) {
     throwIfCancelled(signal);
     const quality = (low + high) / 2;
-    const candidate = await encodePdf(canvases, records, quality, source.numPages, signal, onProgress);
+    const pageImages = await renderPages(pages, records, scale, quality, source.numPages, signal, onProgress);
+    const candidate = await assemblePdf(pageImages, records);
     if (candidate.byteLength <= targetSizeKB * 1024) {
       bestPdf = candidate;
       bestQuality = quality;
@@ -92,13 +90,12 @@ export async function compressPdfMainThread(
   }
   onProgress({ type: "progress", stage: "assembling", page: source.numPages, totalPages: source.numPages, percent: 100 });
   const result = bestPdf;
-  clearCanvases(canvases);
   await loadingTask.destroy().catch(() => undefined);
   return { resultData: result.buffer.slice(result.byteOffset, result.byteOffset + result.byteLength) as ArrayBuffer, pages: source.numPages, quality: bestQuality };
 }
 
-async function renderPages(pages: pdfjs.PDFPageProxy[], records: PageRecord[], scale: number, totalPages: number, signal: AbortSignal, onProgress: (message: PdfFallbackProgress) => void) {
-  const canvases: HTMLCanvasElement[] = [];
+async function renderPages(pages: pdfjs.PDFPageProxy[], records: PageRecord[], scale: number, quality: number, totalPages: number, signal: AbortSignal, onProgress: (message: PdfFallbackProgress) => void) {
+  const images: Uint8Array[] = [];
   for (let index = 0; index < pages.length; index += 1) {
     throwIfCancelled(signal);
     const viewport = pages[index].getViewport({ scale });
@@ -112,31 +109,15 @@ async function renderPages(pages: pdfjs.PDFPageProxy[], records: PageRecord[], s
     context.fillRect(0, 0, canvas.width, canvas.height);
     onProgress({ type: "progress", stage: "rendering", page: index, totalPages, percent: Math.round((index / totalPages) * 100) });
     await pages[index].render({ canvas, canvasContext: context, viewport, background: "#ffffff" }).promise;
-    canvases.push(canvas);
+    const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob((value) => value ? resolve(value) : reject(new Error("The browser could not encode a PDF page.")), "image/jpeg", quality));
+    images.push(new Uint8Array(await blob.arrayBuffer()));
+    canvas.width = 0;
+    canvas.height = 0;
+    await pages[index].cleanup();
     onProgress({ type: "progress", stage: "rendering", page: index + 1, totalPages, percent: Math.round(((index + 1) / totalPages) * 100) });
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
   }
-  return canvases;
-}
-
-async function encodePdf(canvases: HTMLCanvasElement[], records: PageRecord[], quality: number, totalPages: number, signal: AbortSignal, onProgress: (message: PdfFallbackProgress) => void) {
-  const output = await PDFDocument.create();
-  for (let index = 0; index < canvases.length; index += 1) {
-    throwIfCancelled(signal);
-    const blob = await new Promise<Blob>((resolve, reject) => canvases[index].toBlob((value) => value ? resolve(value) : reject(new Error("The browser could not encode a PDF page.")), "image/jpeg", quality));
-    const jpeg = await output.embedJpg(await blob.arrayBuffer());
-    const page = output.addPage([records[index].width, records[index].height]);
-    page.drawImage(jpeg, { x: 0, y: 0, width: records[index].width, height: records[index].height });
-    onProgress({ type: "progress", stage: "compressing", page: index + 1, totalPages, percent: Math.round(((index + 1) / totalPages) * 100) });
-  }
-  return output.save({ useObjectStreams: true });
-}
-
-function clearCanvases(canvases: HTMLCanvasElement[]) {
-  for (const canvas of canvases) {
-    canvas.width = 0;
-    canvas.height = 0;
-  }
+  return images;
 }
 
 function throwIfCancelled(signal: AbortSignal) {
