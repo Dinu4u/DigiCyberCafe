@@ -12,7 +12,6 @@ type WorkerMessage =
 type CompressionResult = Extract<WorkerMessage, { type: "success" }>;
 type WorkerTerminalMessage = Exclude<WorkerMessage, { type: "progress" }>;
 
-const QUICK_TARGETS = [20, 50, 100, 200];
 const MAX_FILE_BYTES = 100 * 1024 * 1024;
 
 type QueueStatus = "Queued" | "Processing" | "Done" | "Needs Retry";
@@ -39,6 +38,7 @@ export function TargetSizeResizer() {
   const [resultUrl, setResultUrl] = useState("");
   const [result, setResult] = useState<CompressionResult | null>(null);
   const [targetKB, setTargetKB] = useState(200);
+  const [targetUnit, setTargetUnit] = useState<"KB" | "MB">("KB");
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<Extract<WorkerMessage, { type: "progress" }> | null>(null);
   const [error, setError] = useState("");
@@ -152,7 +152,8 @@ export function TargetSizeResizer() {
       setError("Choose a file before compressing.");
       return;
     }
-    if (!Number.isFinite(targetKB) || targetKB < 1) {
+    const targetSizeKB = targetUnit === "MB" ? targetKB * 1024 : targetKB;
+    if (!Number.isFinite(targetSizeKB) || targetSizeKB < 1) {
       setError("Enter a target size of at least 1 KB.");
       return;
     }
@@ -199,7 +200,7 @@ export function TargetSizeResizer() {
             };
             worker.postMessage({ kind: "pdf-assembly", pages: buffers, records }, buffers);
           });
-          const fallbackResult = await compressPdfMainThread(fileData, targetKB, controller.signal, setProgress, assemblePdf);
+          const fallbackResult = await compressPdfMainThread(fileData, targetSizeKB, controller.signal, setProgress, assemblePdf);
           if (controller.signal.aborted) return;
           const blob = new Blob([fallbackResult.resultData], { type: "application/pdf" });
           setResult({
@@ -213,7 +214,7 @@ export function TargetSizeResizer() {
           revokeResultUrl();
           resultUrlRef.current = URL.createObjectURL(blob);
           setResultUrl(resultUrlRef.current);
-          setNotice(fallbackResult.resultData.byteLength / 1024 <= targetKB ? `Finished at ${(fallbackResult.resultData.byteLength / 1024).toFixed(1)} KB.` : "The browser could not meet the target size.");
+          setNotice(fallbackResult.resultData.byteLength / 1024 <= targetSizeKB ? `Finished at ${(fallbackResult.resultData.byteLength / 1024).toFixed(1)} KB.` : "The browser could not meet the target size.");
         } catch (caught) {
           if (!controller.signal.aborted) {
             setServerFallback(isPdfFile);
@@ -249,7 +250,7 @@ export function TargetSizeResizer() {
           finish();
           reject(new Error("The browser could not receive the compression result. Try again with a smaller file."));
         };
-        worker.postMessage({ fileData: inputData, fileName, mimeType, targetSizeKB: targetKB }, [inputData]);
+        worker.postMessage({ fileData: inputData, fileName, mimeType, targetSizeKB }, [inputData]);
       });
 
       let data = await runWorker(fileData, file.name, file.type);
@@ -275,7 +276,7 @@ export function TargetSizeResizer() {
       resultUrlRef.current = URL.createObjectURL(blob);
       setResult(data);
       setResultUrl(resultUrlRef.current);
-      setNotice(data.finalSizeKB <= targetKB ? `Finished at ${data.finalSizeKB.toFixed(1)} KB.` : "The browser could not meet the target size.");
+      setNotice(data.finalSizeKB <= targetSizeKB ? `Finished at ${data.finalSizeKB.toFixed(1)} KB.` : "The browser could not meet the target size.");
     } catch (caught) {
       workerRef.current?.terminate();
       workerRef.current = null;
@@ -294,7 +295,7 @@ export function TargetSizeResizer() {
     if (!resultUrl || !result) return;
     const anchor = document.createElement("a");
     anchor.href = resultUrl;
-    anchor.download = `${file?.name.replace(/\.[^.]+$/, "") ?? "file"}-under-${targetKB}kb.${result.mimeType === "application/pdf" ? "pdf" : "jpg"}`;
+    anchor.download = `${file?.name.replace(/\.[^.]+$/, "") ?? "file"}-under-${targetSizeKB}kb.${result.mimeType === "application/pdf" ? "pdf" : "jpg"}`;
     anchor.click();
   }
 
@@ -429,7 +430,7 @@ export function TargetSizeResizer() {
     try {
       const form = new FormData();
       form.append("file", file, file.name);
-      form.append("targetKb", String(targetKB));
+      form.append("targetKb", String(targetUnit === "MB" ? targetKB * 1024 : targetKB));
       const response = await fetch(fallbackUrl, { method: "POST", body: form });
       if (!response.ok) {
         const body = await response.json().catch(() => null);
@@ -479,6 +480,7 @@ export function TargetSizeResizer() {
   }
 
   const isPdf = file?.type === "application/pdf" || file?.name.toLowerCase().endsWith(".pdf") || false;
+  const targetSizeKB = targetUnit === "MB" ? targetKB * 1024 : targetKB;
   const progressLabel = progress?.stage === "reading" ? "Reading file" : progress?.stage === "normalizing" ? "Preparing image for compatibility" : progress?.stage === "rendering" ? "Rendering PDF pages" : progress?.stage === "compressing" ? "Finding the best quality" : "Assembling compressed PDF";
 
   return <main className="mx-auto max-w-7xl space-y-6 px-4 py-8 text-slate-900 dark:text-slate-100 sm:px-6 lg:px-10">
@@ -506,12 +508,19 @@ export function TargetSizeResizer() {
         </div>}
         {!queue.length && file && <div className="flex items-center justify-between gap-3 rounded-md bg-slate-50 px-3 py-2.5 text-xs dark:bg-slate-950"><span className="flex min-w-0 items-center gap-2 text-slate-600 dark:text-slate-300">{isPdf ? <FileText size={15} /> : <ImagePlus size={15} />}<span className="truncate">{file.name}</span></span><span className="shrink-0 text-slate-500">{(file.size / 1024).toFixed(1)} KB</span><button type="button" onClick={clearFile} aria-label="Remove selected file" className="grid size-6 shrink-0 place-items-center rounded-full border border-slate-200 text-slate-500 dark:border-slate-700"><X size={13} /></button></div>}
         {!queue.length && <>
-        <label className="grid gap-2 text-xs font-medium text-slate-600 dark:text-slate-300">Target size (KB)
-          <input type="number" min={1} step={1} value={targetKB} onChange={(event) => setTargetKB(Number(event.target.value))} className="w-full rounded-md border border-slate-300 bg-white px-3 py-2.5 text-sm outline-none focus:border-emerald-600 dark:border-slate-700 dark:bg-slate-950" />
+        <label className="grid gap-2 text-xs font-medium text-slate-600 dark:text-slate-300">Target size
+          <div className="flex gap-2">
+            <input type="number" min={targetUnit === "MB" ? 0.01 : 1} step={targetUnit === "MB" ? 0.01 : 1} value={targetKB} onChange={(event) => setTargetKB(Number(event.target.value))} className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-3 py-2.5 text-sm outline-none focus:border-emerald-600 dark:border-slate-700 dark:bg-slate-950" />
+            <select aria-label="Target size unit" value={targetUnit} onChange={(event) => {
+              const nextUnit = event.target.value as "KB" | "MB";
+              setTargetKB((current) => nextUnit === "MB" ? Number((current / 1024).toFixed(3)) : Math.max(1, Math.round(current * 1024)));
+              setTargetUnit(nextUnit);
+            }} className="rounded-md border border-slate-300 bg-white px-3 py-2.5 text-sm outline-none focus:border-emerald-600 dark:border-slate-700 dark:bg-slate-950">
+              <option value="KB">KB</option>
+              <option value="MB">MB</option>
+            </select>
+          </div>
         </label>
-        <div className="grid grid-cols-4 gap-2" aria-label="Quick target sizes">
-          {QUICK_TARGETS.map((size) => <button key={size} type="button" aria-pressed={targetKB === size} onClick={() => setTargetKB(size)} className={`rounded-md border px-2 py-2 text-xs transition ${targetKB === size ? "border-emerald-700 bg-emerald-50 text-emerald-900 dark:border-emerald-400 dark:bg-emerald-950 dark:text-emerald-100" : "border-slate-200 text-slate-600 hover:border-emerald-500 dark:border-slate-700 dark:text-slate-300"}`}>{size} KB</button>)}
-        </div>
         <button type="button" onClick={() => void compressFile()} disabled={!file || busy} className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-800 px-4 py-3 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50 dark:bg-emerald-400 dark:text-slate-950">{busy ? <LoaderCircle size={16} className="animate-spin" /> : <Check size={16} />}{busy ? "Compressing locally…" : "Compress to target size"}</button>
         {serverFallback && <div className="space-y-2">
           <button type="button" onClick={() => void retryWithServer()} disabled={serverFallbackBusy} className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:text-slate-200">{serverFallbackBusy ? <LoaderCircle size={16} className="animate-spin" /> : <ShieldCheck size={16} />}{serverFallbackBusy ? "Uploading securely…" : "Retry with Secure Server Compression (auto-deleted after download)"}</button>
@@ -524,18 +533,20 @@ export function TargetSizeResizer() {
       </div>
 
       <section className="min-w-0 space-y-4 rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-5" aria-label="Compression preview">
-        <div><p className="text-[10px] font-bold tracking-widest text-slate-500">02 / RESULT</p><h2 className="mt-1 text-lg font-semibold">Before and after</h2></div>
+        <div className="flex items-end justify-between gap-3">
+          <div><p className="text-[10px] font-bold tracking-widest text-slate-500">02 / RESULT</p><h2 className="mt-1 text-lg font-semibold">Before and after</h2></div>
+          <button type="button" onClick={downloadResult} disabled={!resultUrl || busy} className="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg border border-slate-300 px-3 py-2.5 text-sm font-semibold text-slate-700 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:text-slate-200"><ArrowDownToLine size={16} />Download</button>
+        </div>
         <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
           <PreviewPanel title="Original" file={file} url={sourceUrl} isPdf={isPdf} sizeKB={file ? file.size / 1024 : null} />
           <PreviewPanel title="Compressed" file={file} url={resultUrl} isPdf={result?.mimeType === "application/pdf"} sizeKB={result?.finalSizeKB ?? null} />
         </div>
         {result && <div className="grid grid-cols-2 gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-950 dark:border-emerald-900 dark:bg-emerald-950 dark:text-emerald-100">
-          <div><span className="text-slate-500 dark:text-slate-400">Target</span><strong className="mt-1 block">{targetKB} KB</strong></div>
+          <div><span className="text-slate-500 dark:text-slate-400">Target</span><strong className="mt-1 block">{targetKB} {targetUnit}</strong></div>
           <div><span className="text-slate-500 dark:text-slate-400">Output quality</span><strong className="mt-1 block">{(result.quality * 100).toFixed(1)}%</strong></div>
           {result.width && result.height && <div><span className="text-slate-500 dark:text-slate-400">Image dimensions</span><strong className="mt-1 block">{result.width} × {result.height}px</strong></div>}
           {result.pages && <div><span className="text-slate-500 dark:text-slate-400">PDF pages</span><strong className="mt-1 block">{result.pages}</strong></div>}
         </div>}
-        <button type="button" onClick={downloadResult} disabled={!resultUrl || busy} className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-slate-300 px-4 py-3 text-sm font-semibold text-slate-700 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:text-slate-200"><ArrowDownToLine size={16} />Download compressed file</button>
         <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">PDF pages are rasterized, so text will not be selectable. If the target would make pages unreadable, compression stops and asks for a larger target. Images are exported as JPEG on a white background.</p>
       </section>
     </section>

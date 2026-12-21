@@ -20,6 +20,7 @@ export function Header() {
         <nav aria-label="Main navigation" className={styles.navigation}>
           <Link href="/tools">All tools</Link>
           <Link href="/guides">Guides</Link>
+          <Link href="/blog">Blog</Link>
         </nav>
         <HeaderActions />
       </div>

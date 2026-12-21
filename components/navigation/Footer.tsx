@@ -4,6 +4,7 @@ import { AD_CONFIG } from "@/config/adPolicy";
 const primaryLinks = [
   { href: "/tools", label: "Browse all tools" },
   { href: "/guides", label: "How-to guides" },
+  { href: "/blog", label: "Blog" },
   { href: "/tools/sarkari-exam-age-calculator", label: "Sarkari / Exam Tools" },
   { href: "/tools/pdf", label: "PDF Utilities" },
   { href: "/privacy-policy", label: "Privacy First" },
