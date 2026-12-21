@@ -4,7 +4,7 @@ import { AD_CONFIG } from "@/config/adPolicy";
 
 export const metadata: Metadata = {
   title: "Terms of Service",
-  description: "Terms, permitted use, and limitations for DigiCyberCafe utilities.",
+  description: "Terms, permitted use, and limitations for DigiCyberCafe utilities and Photographer Studio.",
   alternates: { canonical: "/terms-of-service" },
 };
 
@@ -14,7 +14,7 @@ export default function TermsOfServicePage() {
       <BackToHome />
       <p className="text-sm font-medium uppercase tracking-wide text-emerald-800">Legal</p>
       <h1 className="mt-2 text-4xl font-semibold tracking-tight text-slate-900">Terms of Service</h1>
-      <p className="mt-3 text-sm text-slate-500">Effective date: October 7, 2026</p>
+      <p className="mt-3 text-sm text-slate-500">Effective date: December 3, 2026</p>
       <div className="mt-8 space-y-7 leading-7 text-slate-600">
         <section>
           <h2 className="text-xl font-semibold text-slate-900">1. Agreement and operator</h2>
@@ -83,6 +83,46 @@ export default function TermsOfServicePage() {
             apply from publication. Applicable law and competent courts will be
             determined under mandatory rules; nothing here removes consumer
             protections that apply to you.
+          </p>
+        </section>
+        <section>
+          <h2 className="text-xl font-semibold text-slate-900">7. Photographer Studio plans and fees</h2>
+          <p className="mt-2">
+            Studio plans and add-ons are digital services. Before confirming payment, checkout
+            displays the base price, applicable platform handling fee, and total. Platform
+            fees range from ₹3 to ₹75 and are non-refundable except where applicable law or a
+            confirmed payment-processing error requires otherwise. See our{" "}
+            <a className="underline" href="/refund-policy">Refund &amp; Cancellation Policy</a>
+            {" "}for payment issue and refund details.
+          </p>
+        </section>
+        <section>
+          <h2 className="text-xl font-semibold text-slate-900">8. Client selection links and expiry</h2>
+          <p className="mt-2">
+            An activated client selection link is available for 45 days. If eligible, the
+            studio may reactivate an expired link for one additional 7-day period while its
+            thumbnails remain available. Client links are intended for the named couple;
+            anyone who receives a link may be able to access and vote in that project.
+          </p>
+        </section>
+        <section>
+          <h2 className="text-xl font-semibold text-slate-900">9. Thumbnail storage and deletion</h2>
+          <p className="mt-2">
+            Compressed project thumbnails are stored in Cloudflare R2 and are scheduled for
+            automatic deletion after 60 days. Original photographs remain with the
+            photographer and are not uploaded by the browser downscaler. Selection records
+            may remain in the project manifest after thumbnail files are removed, but the
+            underlying images cannot be recovered from DigiCyberCafe after deletion.
+          </p>
+        </section>
+        <section>
+          <h2 className="text-xl font-semibold text-slate-900">10. Active project lifecycle and credits</h2>
+          <p className="mt-2">
+            Activating a project locks its names and uploaded photo manifest and consumes
+            one project credit. Active projects cannot be renamed or supplemented with
+            additional thumbnails. Deleting an active project disables its client link and
+            removes its thumbnails; the consumed credit is not restored. These lifecycle
+            rules help prevent reuse of a project credit for a different event.
           </p>
         </section>
       </div>

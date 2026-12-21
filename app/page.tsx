@@ -257,6 +257,13 @@ export default function Home() {
                 </h1>
               </div>
             </div>
+            <a href="/studio" className="mb-5 flex items-center justify-between gap-5 rounded-xl border border-emerald-200 bg-emerald-50 p-5 text-emerald-950 transition hover:border-emerald-400 hover:bg-emerald-100">
+              <span className="flex items-center gap-4">
+                <span className="grid size-12 shrink-0 place-items-center rounded-xl bg-emerald-800 text-white"><Camera size={23} /></span>
+                <span><strong className="block text-lg">Photographer Studio</strong><span className="mt-1 block text-sm text-emerald-900/80">Create wedding albums and let clients choose their favorite photos.</span></span>
+              </span>
+              <ArrowUpRight className="shrink-0" size={20} />
+            </a>
             <div className="tools-grid">
               {tools.map(({ title, description, icon: Icon, color, href }) => (
                 <a className="tool-card" href={href} key={title}>

@@ -9,7 +9,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
     { url: `${SITE_URL}/guides` },
     { url: `${SITE_URL}/guides/reduce-file-size-for-online-forms` },
     { url: `${SITE_URL}/guides/prepare-passport-photo-for-an-online-application` },
-    ...["/about-us", "/contact-us", "/privacy-policy", "/terms-of-service"].map((path) => ({
+    ...["/about-us", "/contact-us", "/privacy-policy", "/refund-policy", "/terms-of-service"].map((path) => ({
       url: `${SITE_URL}${path}`,
     })),
     ...publicToolDirectory.map(({ path }) => ({ url: `${SITE_URL}${path}` })),
