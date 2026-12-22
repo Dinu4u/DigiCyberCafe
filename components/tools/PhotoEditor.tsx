@@ -37,6 +37,9 @@ export function PhotoEditor() {
   const layerInputRef = useRef<HTMLInputElement>(null);
   const layerAssetsRef=useRef<Map<number,ImageBitmap|HTMLImageElement>>(new Map());
   const [sourceUrl,setSourceUrl]=useState("");
+  const [sourceImage,setSourceImage]=useState<HTMLImageElement|null>(null);
+  const [imageVersion,setImageVersion]=useState(0);
+  const [renderDiagnostic,setRenderDiagnostic]=useState("");
   const [fileName,setFileName]=useState("photo");
   const [tool,setTool]=useState<Tool>("select");
   const [zoom,setZoom]=useState(50);
@@ -103,15 +106,40 @@ export function PhotoEditor() {
   const retouchFutureRef=useRef<ImageData[]>([]);
   const [eyedropper,setEyedropper]=useState(false);
   const [uploadError,setUploadError]=useState("");
+  const [saveNotice,setSaveNotice]=useState("");
 
   useEffect(()=>{
     const paste=(e:ClipboardEvent)=>{const file=Array.from(e.clipboardData?.files||[]).find(f=>f.type.startsWith("image/"));if(file)loadImageFile(file)};
     window.addEventListener("paste",paste);return()=>window.removeEventListener("paste",paste);
   },[]);
   useEffect(()=>{
+    const rawDraft=localStorage.getItem("photo-editor-draft");
+    if(!rawDraft)return;
+    try{
+      const draft=JSON.parse(rawDraft) as {sourceUrl?:string;fileName?:string;adjustments?:Adjustments};
+      if(!draft.sourceUrl?.startsWith("data:image/"))return;
+      setSourceUrl(draft.sourceUrl);
+      setFileName(draft.fileName||"photo");
+      if(draft.adjustments)setAdjust(draft.adjustments);
+      const image=new Image();
+      image.onload=()=>{
+        imageRef.current=image;
+        setSourceImage(image);
+        setImageVersion(v=>v+1);
+        setOriginalSize({w:image.naturalWidth,h:image.naturalHeight});
+        setOutputSize({w:image.naturalWidth,h:image.naturalHeight});
+      };
+      image.src=draft.sourceUrl;
+      setSaveNotice("Draft restored.");
+      window.setTimeout(()=>setSaveNotice(""),2200);
+    }catch{}
+  },[]);
+  useEffect(()=>{
     try {
       denoiseWorkerRef.current=new Worker(new URL("@/lib/workers/photoFilter.worker.ts",import.meta.url),{type:"module"});
       unsharpWorkerRef.current=new Worker(new URL("@/lib/workers/photoFilter.worker.ts",import.meta.url),{type:"module"});
+      denoiseWorkerRef.current.onerror=()=>{denoiseWorkerRef.current=null};
+      unsharpWorkerRef.current.onerror=()=>{unsharpWorkerRef.current=null};
     } catch {
       denoiseWorkerRef.current=null;
       unsharpWorkerRef.current=null;
@@ -158,6 +186,18 @@ export function PhotoEditor() {
   },[past,future,adjust]);
   useEffect(()=>()=>{if(sourceUrl)URL.revokeObjectURL(sourceUrl)},[sourceUrl]);
 
+  function saveDraft(){
+    if(!sourceUrl){setSaveNotice("Open a photo before saving.");return}
+    try{
+      const draft={sourceUrl,fileName,adjustments:adjust,layers:layers.map(({id,name,kind,visible,locked,x,y,width,height,rotation,opacity,blend,text})=>({id,name,kind,visible,locked,x,y,width,height,rotation,opacity,blend,text}))};
+      localStorage.setItem("photo-editor-draft",JSON.stringify(draft));
+      setSaveNotice("Draft saved in this browser.");
+      window.setTimeout(()=>setSaveNotice(""),2200);
+    }catch{
+      setSaveNotice("Draft could not be saved in this browser.");
+    }
+  }
+
   async function loadImageFile(file:File){
     setUploadError("");
     const allowed=/^(image\/(jpeg|png|webp|avif|gif|svg\+xml))$/i;
@@ -170,12 +210,13 @@ export function PhotoEditor() {
       const img=new Image();
       await new Promise<void>((resolve,reject)=>{img.onload=()=>resolve();img.onerror=()=>reject(new Error("This image could not be decoded."));img.src=dataUrl});
       imageRef.current=img;
+      setSourceImage(img);
       setSourceUrl(dataUrl);
       setFileName(file.name.replace(/\.[^.]+$/,""));
       setOriginalSize({w:img.naturalWidth,h:img.naturalHeight});
       setOutputSize({w:img.naturalWidth,h:img.naturalHeight});
       setZoom(50);
-      renderPreview(img);
+      setImageVersion(v=>v+1);
     } catch(error) {
       setUploadError(error instanceof Error?error.message:"This image could not be decoded.");
     }
@@ -305,7 +346,20 @@ export function PhotoEditor() {
     }
   }
 
-  useEffect(()=>{void renderPreview()},[adjust,straighten,skewX,skewY,filter,monochromeNoise,borderMode,borderWidth,borderColor,captionText,captionColor,captionFont,captionSize]);
+  useEffect(()=>{
+    const canvas=canvasRef.current;
+    if(!canvas||!sourceImage){setRenderDiagnostic("Waiting for image canvas.");return}
+    try{
+      canvas.width=Math.max(1,Math.round(sourceImage.naturalWidth*Math.min(1,1400/Math.max(sourceImage.naturalWidth,sourceImage.naturalHeight))));
+      canvas.height=Math.max(1,Math.round(sourceImage.naturalHeight*Math.min(1,1400/Math.max(sourceImage.naturalWidth,sourceImage.naturalHeight))));
+      const ctx=canvas.getContext("2d");
+      if(!ctx)throw new Error("Canvas 2D context unavailable.");
+      ctx.fillStyle="#fff";ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(sourceImage,0,0,canvas.width,canvas.height);
+      setRenderDiagnostic("");
+    }catch(error){
+      setRenderDiagnostic(error instanceof Error?error.message:"Photo canvas could not be rendered.");
+    }
+  },[imageVersion,sourceImage,sourceUrl]);
 
   function commit(next:Adjustments){setPast(p=>[...p.slice(-29),adjust]);setFuture([]);setAdjust(next)}
   function undo(){
@@ -563,11 +617,12 @@ export function PhotoEditor() {
           <button onClick={undo} disabled={!past.length} className="hidden rounded p-2 text-slate-600 disabled:opacity-30 sm:block" title="Undo"><Undo2 size={18}/></button>
           <button onClick={redo} disabled={!future.length} className="hidden rounded p-2 text-slate-600 disabled:opacity-30 sm:block" title="Redo"><Redo2 size={18}/></button>
           <button onClick={()=>setInspectorOpen(true)} className="rounded p-2 text-slate-600 lg:hidden" title="Open inspector"><SlidersHorizontal size={18}/></button>
-          <button onClick={()=>{if(sourceUrl){localStorage.setItem("photo-editor-draft",sourceUrl);}}} className="hidden items-center gap-1 rounded-md border border-slate-300 px-3 py-2 text-xs font-semibold sm:inline-flex"><Save size={15}/>Save</button>
-          <button onClick={()=>setExportOpen(true)} disabled={!sourceUrl} className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-2.5 py-2 text-xs font-semibold text-white disabled:opacity-40 sm:px-3"><ArrowDownToLine size={15}/>Export</button>
+          <button onClick={saveDraft} disabled={!sourceUrl} className="hidden items-center gap-1 rounded-md border border-[#254b38] px-3 py-2 text-xs font-semibold text-[#254b38] disabled:cursor-not-allowed disabled:opacity-40 sm:inline-flex"><Save size={15}/>Save</button>
+          <button onClick={()=>setExportOpen(true)} disabled={!sourceUrl} className="inline-flex items-center gap-1 rounded-md bg-[#254b38] px-2.5 py-2 text-xs font-semibold text-white disabled:opacity-40 hover:bg-[#20362b] sm:px-3"><ArrowDownToLine size={15}/>Export</button>
           <span className="ml-1 hidden items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700 sm:inline-flex"><span className="h-1.5 w-1.5 rounded-full bg-emerald-500"/>Local</span>
         </div>
       </header>
+      {saveNotice && <p className="absolute right-3 top-16 z-[60] rounded-md bg-[#254b38] px-3 py-2 text-xs text-white shadow-lg" role="status">{saveNotice}</p>}
 
       <div className="grid h-[calc(100%-56px-27px)] min-w-0 grid-cols-1 sm:grid-cols-[52px_minmax(0,1fr)] lg:grid-cols-[52px_minmax(420px,1fr)_292px]">
         <nav className="hidden flex-col items-center gap-1 overflow-y-auto border-r border-slate-200 bg-white py-2 lg:flex" aria-label="Photo tools">
@@ -598,6 +653,7 @@ export function PhotoEditor() {
             <>
               <div ref={cropFrameRef} className="relative origin-center transition-transform" style={{transform:`translate(${pan.x}px,${pan.y}px) scale(${zoom/100})`}}>
                 <canvas ref={canvasRef} className="max-h-[70vh] max-w-[75vw] shadow-[0_8px_30px_rgba(15,23,42,.18)]"/>
+                {renderDiagnostic&&<p className="absolute left-1/2 top-2 -translate-x-1/2 rounded bg-red-50 px-3 py-2 text-xs text-red-700" role="alert">{renderDiagnostic}</p>}
                 {sourceUrl&&<canvas ref={overlayRef} onPointerDown={startOverlay} onPointerMove={moveOverlay} onPointerUp={endOverlay} onPointerCancel={()=>{drawingRef.current=false}} style={{mixBlendMode:(["Multiply","Screen","Overlay"] as BlendMode[]).includes(layers.find(l=>l.id===selectedLayer)?.blend??"Normal" as BlendMode)?({Multiply:"multiply",Screen:"screen",Overlay:"overlay"} as const)[layers.find(l=>l.id===selectedLayer)?.blend as "Multiply"|"Screen"|"Overlay"]: "normal"}} className="absolute inset-0 h-full w-full touch-none"/>}
                 {sourceUrl&&<canvas ref={retouchRef} className="pointer-events-none absolute inset-0 h-full w-full"/>}
                 {canvasRef.current&&layers.filter(l=>l.kind==="image"&&l.visible).map(layer=>{
