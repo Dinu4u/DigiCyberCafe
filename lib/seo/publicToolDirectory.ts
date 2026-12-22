@@ -113,6 +113,12 @@ export const publicToolDirectory = [
     category: "Photo and image tools",
   },
   {
+    path: "/tools/photo-editor",
+    name: "Photo Editor",
+    description: "Edit, crop, color-grade, annotate, enhance and denoise photos privately in your browser.",
+    category: "Photo and image tools",
+  },
+  {
     path: "/tools/id-card-front-back-joiner",
     name: "ID card front and back joiner",
     description: "Arrange both sides of an ID card on a printable sheet.",
