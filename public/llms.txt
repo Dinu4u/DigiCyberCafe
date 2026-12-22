@@ -7,8 +7,11 @@
 - Create passport and visa photo crops using selectable presets or custom dimensions.
 - Merge, split, compress, edit, watermark, sign, and convert supported PDF and office documents.
 - Build marriage biodata documents and create invoices or quotations with tax fields and optional UPI QR codes.
+- Edit photos locally in the Photo Editor with Fix Photo, noise and blur restoration, 8-handle cropping, signatures, and Multiply blend overlays.
+- Use the Photo Editor's local, no-upload browser workflow for full-resolution photo export and signature/stamp layers.
 
 ## Primary endpoints
+- [Photo Editor](https://www.digicybercafe.online/tools/photo-editor): Edit and restore photos locally in the browser with Fix Photo, crop, retouch, image layers and Multiply blend mode.
 - [All tools](https://www.digicybercafe.online/tools): Browse the public PDF, image, exam, and business tools by category.
 - [Practical guides](https://www.digicybercafe.online/guides): Find guidance for preparing uploads and passport or visa photos.
 - [Exam photo with name and date](https://www.digicybercafe.online/tools/photo-name-date-generator): Prepare a photo with candidate name/date text, select the SSC/UPSC preset (413 × 531 px), and choose optional output settings. Supported image input and export formats are listed in the tool.
