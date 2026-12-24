@@ -51,6 +51,9 @@ export function PhotoEditor() {
   const [favorite,setFavorite]=useState(false);
   const [filter,setFilter]=useState("Original");
   const [straighten,setStraighten]=useState(0);
+  const [rotationTurns,setRotationTurns]=useState(0);
+  const [flipH,setFlipH]=useState(false);
+  const [flipV,setFlipV]=useState(false);
   const [skewX,setSkewX]=useState(0);
   const [skewY,setSkewY]=useState(0);
   const [borderMode,setBorderMode]=useState<"None"|"Border"|"Polaroid">("None");
@@ -88,6 +91,8 @@ export function PhotoEditor() {
   const [captionSize,setCaptionSize]=useState(3);
   const [cropPreset,setCropPreset]=useState("Free");
   const [cropBox,setCropBox]=useState({x:0.08,y:0.08,w:0.84,h:0.84});
+  const [cropCommitted,setCropCommitted]=useState(false);
+  const [retouchVersion,setRetouchVersion]=useState(0);
   const cropFrameRef=useRef<HTMLDivElement|null>(null);
   const cropDragRef=useRef<{handle:string;x:number;y:number;box:{x:number;y:number;w:number;h:number}}|null>(null);
   const cropRafRef=useRef<number|null>(null);
@@ -138,8 +143,8 @@ export function PhotoEditor() {
     try {
       denoiseWorkerRef.current=new Worker(new URL("@/lib/workers/photoFilter.worker.ts",import.meta.url),{type:"module"});
       unsharpWorkerRef.current=new Worker(new URL("@/lib/workers/photoFilter.worker.ts",import.meta.url),{type:"module"});
-      denoiseWorkerRef.current.onerror=()=>{denoiseWorkerRef.current=null};
-      unsharpWorkerRef.current.onerror=()=>{unsharpWorkerRef.current=null};
+      denoiseWorkerRef.current.onerror=()=>{denoiseWorkerRef.current=null;setRenderDiagnostic("Photo filter worker unavailable; using main-thread processing.")};
+      unsharpWorkerRef.current.onerror=()=>{unsharpWorkerRef.current=null;setRenderDiagnostic("Photo filter worker unavailable; using main-thread processing.")};
     } catch {
       denoiseWorkerRef.current=null;
       unsharpWorkerRef.current=null;
@@ -252,78 +257,90 @@ export function PhotoEditor() {
     });
   }
 
-  async function renderPreview(img=imageRef.current){
-    const canvas=canvasRef.current;if(!canvas||!img)return;
-    const max=1400;const scale=Math.min(1,max/Math.max(img.naturalWidth,img.naturalHeight));canvas.width=Math.max(1,Math.round(img.naturalWidth*scale));canvas.height=Math.max(1,Math.round(img.naturalHeight*scale));
+  function renderPreview(img:HTMLImageElement){
+    const canvas=canvasRef.current;if(!canvas)return;
+    const box=cropCommitted?cropBox:{x:0,y:0,w:1,h:1};
+    const sx=Math.round(img.naturalWidth*box.x),sy=Math.round(img.naturalHeight*box.y);
+    const sw=Math.max(1,Math.round(img.naturalWidth*box.w)),sh=Math.max(1,Math.round(img.naturalHeight*box.h));
+    const cropScale=Math.min(1,1400/Math.max(sw,sh));
+    const baseW=Math.max(1,Math.round(sw*cropScale)),baseH=Math.max(1,Math.round(sh*cropScale));
+    const turns=((rotationTurns%4)+4)%4;
+    const rotated=turns%2!==0;
+    const contentW=rotated?baseH:baseW,contentH=rotated?baseW:baseH;
+    const side=borderMode==="None"?0:Math.round(contentW*(borderWidth/100));
+    const bottom=borderMode==="Polaroid"?Math.round(side*3):side;
+    canvas.width=contentW+(borderMode==="None"?0:side*2);
+    canvas.height=contentH+(borderMode==="None"?0:borderMode==="Polaroid"?side+bottom:side*2);
     previewSizeRef.current={width:canvas.width,height:canvas.height};
-    const ctx=canvas.getContext("2d");if(!ctx)return;ctx.fillStyle="#fff";ctx.fillRect(0,0,canvas.width,canvas.height);ctx.save();ctx.translate(canvas.width/2,canvas.height/2);ctx.rotate(straighten*Math.PI/180);ctx.transform(1,skewY/100,skewX/100,1,0,0);ctx.filter=`brightness(${100+adjust.brightness+adjust.exposure*8}% ) contrast(${100+adjust.contrast}% ) saturate(${100+adjust.saturation}% ) blur(${adjust.blur/8}px)`;
-    ctx.drawImage(img,-canvas.width/2,-canvas.height/2,canvas.width,canvas.height);ctx.restore();
-    try {
-      const pixels=ctx.getImageData(0,0,canvas.width,canvas.height);
-      const data=pixels.data;
-      for(let i=0;i<data.length;i+=4){
-        data[i]=Math.max(0,Math.min(255,(data[i]+adjust.temperature*.35+adjust.tint*.05+(adjust.highlights>0&&data[i]>180?adjust.highlights*.12:0)+(adjust.shadows>0&&data[i]<90?adjust.shadows*.18:0))*adjust.wbR));
-        data[i+1]=Math.max(0,Math.min(255,(data[i+1]+adjust.tint*.25+(adjust.highlights>0&&data[i+1]>180?adjust.highlights*.12:0)+(adjust.shadows>0&&data[i+1]<90?adjust.shadows*.18:0))*adjust.wbG));
-        data[i+2]=Math.max(0,Math.min(255,(data[i+2]-adjust.temperature*.35+(adjust.highlights>0&&data[i+2]>180?adjust.highlights*.12:0)+(adjust.shadows>0&&data[i+2]<90?adjust.shadows*.18:0))*adjust.wbB));
-      }
-      let filtered=pixels;
-      applyHighlightSafeTone(filtered,adjust);
-      if(adjust.denoise>0&&canvas.width*canvas.height<=2_000_000) filtered=applyDenoiseImageData(pixels,adjust.denoise);
-      if(adjust.grain>0) applyFilmGrain(filtered,adjust.grain,monochromeNoise);
-      if(adjust.addNoise>0) applyFilmGrain(filtered,adjust.addNoise,monochromeNoise);
-      ctx.putImageData(filtered,0,0);
-      if(adjust.denoise>0&&canvas.width*canvas.height>2_000_000) await applyDenoise(canvas,adjust.denoise);
-      if(fixSettings.amount>0&&canvas.width*canvas.height>2_000_000) await applyUnsharpWorker(canvas,fixSettings.amount,fixSettings.radius,fixSettings.threshold);
-    } catch {}
-    if (borderMode !== "None") {
-      const side=Math.round(canvas.width*(borderWidth/100));
-      const bottom=borderMode==="Polaroid"?Math.round(side*3):side;
-      const framed=document.createElement("canvas");
-      framed.width=canvas.width+side*2;
-      framed.height=canvas.height+side+(borderMode==="Polaroid"?bottom:side);
-      const framedCtx=framed.getContext("2d");
-      if(framedCtx){
-        framedCtx.fillStyle=borderColor;framedCtx.fillRect(0,0,framed.width,framed.height);
-        framedCtx.drawImage(canvas,side,side);
-        if(borderMode==="Polaroid"&&captionText.trim()){
-          const fontFamily=captionFont==="Serif"?"Georgia, serif":captionFont==="Handwritten"?"cursive":"Arial, sans-serif";
-          framedCtx.fillStyle=captionColor;
-          framedCtx.font=`${Math.max(8,framed.width*(captionSize/1000))}px ${fontFamily}`;
-          framedCtx.textAlign="center";
-          framedCtx.textBaseline="middle";
-          framedCtx.fillText(captionText.trim(),framed.width/2,canvas.height+side+(bottom/2));
-        }
-
-        function applyHighlightSafeTone(pixels:ImageData, values:Adjustments) {
-          const data=pixels.data;
-          const brightness=values.brightness/100;
-          const exposure=values.exposure/100;
-          const amount=Math.max(-1,Math.min(1,brightness+exposure));
-          for(let i=0;i<data.length;i+=4){
-            for(let channel=0;channel<3;channel+=1){
-              let x=data[i+channel]/255;
-              const lifted=x+amount*(1-x*x);
-              const lum=.2126*(data[i]/255)+.7152*(data[i+1]/255)+.0722*(data[i+2]/255);
-              if(lum>.55){
-                const h=(Math.max(0,lum-.55)/.45);
-                x=lifted-values.highlights/100*h*h*.18;
-              } else if(lum<.45) x=lifted+values.shadows/100*(1-lum)*.18;
-              data[i+channel]=Math.round(Math.max(0,Math.min(1,x))*255);
-            }
-          }
-        }
-        canvas.width=framed.width;canvas.height=framed.height;
-        const finalCtx=canvas.getContext("2d");finalCtx?.drawImage(framed,0,0);
-      }
+    const ctx=canvas.getContext("2d",{willReadFrequently:true});if(!ctx){setRenderDiagnostic("Canvas 2D context unavailable.");return}
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    ctx.fillStyle=borderMode==="None"?"#fff":borderColor;ctx.fillRect(0,0,canvas.width,canvas.height);
+    const oriented=document.createElement("canvas");oriented.width=contentW;oriented.height=contentH;
+    const orientedCtx=oriented.getContext("2d",{willReadFrequently:true});if(!orientedCtx){setRenderDiagnostic("Canvas 2D context unavailable.");return}
+    orientedCtx.save();orientedCtx.translate(contentW/2,contentH/2);orientedCtx.rotate(turns*Math.PI/2);
+    orientedCtx.scale(flipH?-1:1,flipV?-1:1);
+    orientedCtx.drawImage(img,sx,sy,sw,sh,-baseW/2,-baseH/2,baseW,baseH);orientedCtx.restore();
+    let pixels=orientedCtx.getImageData(0,0,contentW,contentH);
+    applyPreviewAdjustments(pixels,adjust,filter,monochromeNoise);
+    if(adjust.denoise>0) pixels=applyDenoiseImageData(pixels,adjust.denoise);
+    if(fixSettings.amount>0) applyUnsharpMask(pixels,fixSettings.amount,fixSettings.radius,fixSettings.threshold);
+    if(fixSettings.dehaze>0) applyDehaze(pixels,fixSettings.dehaze);
+    if(fixSettings.removeNoise>0) applyDenoiseImageData(pixels,fixSettings.removeNoise);
+    orientedCtx.putImageData(pixels,0,0);
+    ctx.save();ctx.translate(borderMode==="None"?canvas.width/2:side+contentW/2,borderMode==="None"?canvas.height/2:side+contentH/2);
+    ctx.rotate(straighten*Math.PI/180);
+    ctx.transform(1,skewY/100,skewX/100,1,0,0);
+    ctx.drawImage(oriented,-contentW/2,-contentH/2);
+    ctx.restore();
+    if(borderMode==="Polaroid"&&captionText.trim()){
+      ctx.fillStyle=captionColor;
+      const fontFamily=captionFont==="Serif"?"Georgia, serif":captionFont==="Handwritten"?"cursive":"Arial, sans-serif";
+      ctx.font=`${Math.max(8,canvas.width*(captionSize/1000))}px ${fontFamily}`;
+      ctx.textAlign="center";ctx.textBaseline="middle";
+      ctx.fillText(captionText.trim(),canvas.width/2,contentH+side+(bottom/2));
     }
     compositeLayersToCanvas(ctx,layers,layerAssetsRef.current,1,retouchRef.current);
-    if (overlayRef.current) {
-      overlayRef.current.width = canvas.width;
-      overlayRef.current.height = canvas.height;
+    setRenderDiagnostic("");
+    const rotatedOutputW=rotated?Math.round(sw*baseH/baseW):Math.round(sw*cropScale);
+    const rotatedOutputH=rotated?Math.round(sh*baseW/baseH):Math.round(sh*cropScale);
+    setOutputSize({w:rotatedOutputW,h:rotatedOutputH});
+    if(overlayRef.current){overlayRef.current.width=canvas.width;overlayRef.current.height=canvas.height}
+    if(retouchRef.current&&(retouchRef.current.width!==canvas.width||retouchRef.current.height!==canvas.height)){retouchRef.current.width=canvas.width;retouchRef.current.height=canvas.height}
+  }
+
+  function applyPreviewAdjustments(pixels:ImageData, values:Adjustments, filterName:string, monochrome:boolean){
+    applyHighlightSafeTone(pixels,values);
+    const data=pixels.data;
+    const contrast=1+values.contrast/100;
+    const saturation=1+values.saturation/100;
+    for(let i=0;i<data.length;i+=4){
+      let r=data[i],g=data[i+1],b=data[i+2];
+      r=(r-128)*contrast+128;g=(g-128)*contrast+128;b=(b-128)*contrast+128;
+      const lum=.2126*r+.7152*g+.0722*b;
+      r=lum+(r-lum)*saturation;g=lum+(g-lum)*saturation;b=lum+(b-lum)*saturation;
+      r+=values.temperature*.35+values.tint*.05;
+      g+=values.tint*.25;
+      b-=values.temperature*.35;
+      r*=values.wbR;g*=values.wbG;b*=values.wbB;
+      if(values.vibrance!==0){
+        const max=Math.max(r,g,b),min=Math.min(r,g,b),v=(max-min)/255;
+        const boost=values.vibrance/100*(1-v);
+        r=lum+(r-lum)*(1+boost);g=lum+(g-lum)*(1+boost);b=lum+(b-lum)*(1+boost);
+      }
+      if(values.vignette>0){
+        const x=(i/4)%pixels.width,y=Math.floor(i/4/pixels.width);
+        const distance=Math.hypot(x-pixels.width/2,y-pixels.height/2)/Math.hypot(pixels.width/2,pixels.height/2);
+        const vignette=Math.max(0,distance-.35)*values.vignette*.55;
+        r*=1-vignette;g*=1-vignette;b*=1-vignette;
+      }
+      data[i]=Math.max(0,Math.min(255,r));data[i+1]=Math.max(0,Math.min(255,g));data[i+2]=Math.max(0,Math.min(255,b));
     }
-    if(retouchRef.current&&(retouchRef.current.width!==canvas.width||retouchRef.current.height!==canvas.height)){
-      retouchRef.current.width=canvas.width;
-      retouchRef.current.height=canvas.height;
+    if(values.grain>0) applyFilmGrain(pixels,values.grain,monochrome);
+    if(values.addNoise>0) applyFilmGrain(pixels,values.addNoise,monochrome);
+    if(filterName==="Noir"||filterName==="Mono"){
+      for(let i=0;i<data.length;i+=4){const y=.2126*data[i]+.7152*data[i+1]+.0722*data[i+2];data[i]=data[i+1]=data[i+2]=y}
+    }else if(filterName==="Sepia"){
+      for(let i=0;i<data.length;i+=4){const r=data[i],g=data[i+1],b=data[i+2];data[i]=Math.min(255,r*.393+g*.769+b*.189);data[i+1]=Math.min(255,r*.349+g*.686+b*.168);data[i+2]=Math.min(255,r*.272+g*.534+b*.131)}
     }
   }
 
@@ -347,19 +364,14 @@ export function PhotoEditor() {
   }
 
   useEffect(()=>{
-    const canvas=canvasRef.current;
-    if(!canvas||!sourceImage){setRenderDiagnostic("Waiting for image canvas.");return}
-    try{
-      canvas.width=Math.max(1,Math.round(sourceImage.naturalWidth*Math.min(1,1400/Math.max(sourceImage.naturalWidth,sourceImage.naturalHeight))));
-      canvas.height=Math.max(1,Math.round(sourceImage.naturalHeight*Math.min(1,1400/Math.max(sourceImage.naturalWidth,sourceImage.naturalHeight))));
-      const ctx=canvas.getContext("2d");
-      if(!ctx)throw new Error("Canvas 2D context unavailable.");
-      ctx.fillStyle="#fff";ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(sourceImage,0,0,canvas.width,canvas.height);
-      setRenderDiagnostic("");
-    }catch(error){
-      setRenderDiagnostic(error instanceof Error?error.message:"Photo canvas could not be rendered.");
-    }
-  },[imageVersion,sourceImage,sourceUrl]);
+    if(!sourceImage){setRenderDiagnostic("Waiting for image canvas.");return}
+    renderPreview(sourceImage);
+  },[
+    imageVersion,sourceImage,cropCommitted,cropBox,rotationTurns,straighten,flipH,flipV,skewX,skewY,
+    adjust,filter,activePreset,fixSettings,hslHue,hslSaturation,hslLuminance,
+    borderMode,borderWidth,borderRadius,borderColor,captionText,captionFont,captionSize,
+    layers,retouchVersion,monochromeNoise
+  ]);
 
   function commit(next:Adjustments){setPast(p=>[...p.slice(-29),adjust]);setFuture([]);setAdjust(next)}
   function undo(){
@@ -402,8 +414,9 @@ export function PhotoEditor() {
   }
   function autoLevels(){const canvas=canvasRef.current;if(!canvas)return;const ctx=canvas.getContext("2d",{willReadFrequently:true});if(!ctx)return;try{const pixels=ctx.getImageData(0,0,canvas.width,canvas.height);ctx.putImageData(applyAutoLevels(pixels),0,0)}catch{}}
 
-  function rotatePreview(degrees:number){setStraighten(value=>value+degrees)}
-  function resetTransform(){setStraighten(0);setSkewX(0);setSkewY(0)}
+  function rotatePreview(degrees:number){setRotationTurns(value=>value+(degrees>0?1:-1))}
+  function resetTransform(){setStraighten(0);setRotationTurns(0);setFlipH(false);setFlipV(false);setSkewX(0);setSkewY(0)}
+  function commitCrop(){setCropCommitted(true);setOutputSize({w:Math.round(originalSize.w*cropBox.w),h:Math.round(originalSize.h*cropBox.h)})}
 
   async function addImageLayer(file?:File){
     if(!file)return;
@@ -527,6 +540,7 @@ export function PhotoEditor() {
       ctx.drawImage(base,source.x-size/2,source.y-size/2,size,size,point.x-size/2,point.y-size/2,size,size);
       ctx.restore();
     }
+    setRetouchVersion(v=>v+1);
   }
 
   function overlayPoint(event: React.PointerEvent<HTMLCanvasElement>) {
@@ -677,12 +691,12 @@ export function PhotoEditor() {
             <h2 className="text-sm font-semibold">{tools.find(t=>t.id===tool)?.label}</h2>
             {tool==="crop"&&<div className="mt-4 space-y-4">
               <div className="grid grid-cols-4 gap-1">{["Free","Original","1:1","4:3","3:2","16:9","4:5","9:16"].map(x=><button onClick={()=>setCropPreset(x)} key={x} className={`rounded border px-1 py-2 text-[11px] ${cropPreset===x?"border-indigo-500 bg-indigo-50":"border-slate-200"}`}>{x}</button>)}</div>
-              <p className="text-xs font-semibold">Rotate & flip</p><div className="flex gap-2"><button onClick={()=>rotatePreview(-90)} className="border p-2"><RotateCcw size={16}/></button><button onClick={()=>rotatePreview(90)} className="border p-2"><RotateCw size={16}/></button><button onClick={()=>setSkewY(v=>-v)} className="border p-2"><FlipVertical2 size={16}/></button><button onClick={()=>setSkewX(v=>-v)} className="border p-2"><FlipHorizontal2 size={16}/></button></div>
+              <p className="text-xs font-semibold">Rotate & flip</p><div className="flex gap-2"><button onClick={()=>rotatePreview(-90)} className="border p-2"><RotateCcw size={16}/></button><button onClick={()=>rotatePreview(90)} className="border p-2"><RotateCw size={16}/></button><button onClick={()=>setFlipV(v=>!v)} className="border p-2"><FlipVertical2 size={16}/></button><button onClick={()=>setFlipH(v=>!v)} className="border p-2"><FlipHorizontal2 size={16}/></button></div>
               <Range label="Straighten" value={straighten} min={-45} max={45} onChange={setStraighten}/>
               <Range label="Perspective vertical" value={skewY} min={-30} max={30} onChange={setSkewY}/>
               <Range label="Perspective horizontal" value={skewX} min={-30} max={30} onChange={setSkewX}/>
               <p className="text-xs text-slate-500">Drag handles to crop. Hold Space to pan.</p>
-              <div className="grid grid-cols-2 gap-2"><button onClick={()=>{setStraighten(0);setSkewX(0);setSkewY(0)}} className="rounded border py-2 text-xs">Reset</button><button className="rounded bg-slate-900 py-2 text-xs text-white">Done</button></div>
+              <div className="grid grid-cols-2 gap-2"><button onClick={resetTransform} className="rounded border py-2 text-xs">Reset</button><button onClick={commitCrop} className="rounded bg-slate-900 py-2 text-xs text-white">Done</button></div>
             </div>}
             {tool==="adjust"&&<div className="mt-4 space-y-5">
               <Group label="Light"><Range label="Exposure" value={adjust.exposure} min={-30} max={30} onChange={v=>setAdjustment("exposure",v)} /><Range label="Brightness" value={adjust.brightness} min={-50} max={50} onChange={v=>setAdjustment("brightness",v)} /><Range label="Contrast" value={adjust.contrast} min={-50} max={50} onChange={v=>setAdjustment("contrast",v)} /><Range label="Highlights" value={adjust.highlights} min={-100} max={100} onChange={v=>setAdjustment("highlights",v)} /><Range label="Shadows" value={adjust.shadows} min={-100} max={100} onChange={v=>setAdjustment("shadows",v)} /></Group>
@@ -739,7 +753,7 @@ export function PhotoEditor() {
           <button onClick={resetAdjust} className="col-span-full rounded border border-slate-300 py-2 text-xs">Reset Adjustments</button>
         </div>}
         {tool==="filters"&&<div className="grid grid-cols-3 gap-2 sm:grid-cols-4">{filters.map(name=><button onClick={()=>applyFilter(name)} key={name} className={`text-center ${activePreset===name?"text-indigo-700":""}`}><span className={`block h-14 rounded-md border-2 ${activePreset===name?"border-indigo-500":"border-slate-200"} bg-gradient-to-br from-slate-200 via-amber-100 to-emerald-200`}/><span className="mt-1 block text-[10px]">{name}</span></button>)}</div>}
-        {tool==="crop"&&<div className="space-y-4"><div className="grid grid-cols-4 gap-1">{["Free","Original","1:1","4:3","3:2","16:9","4:5","9:16"].map(x=><button onClick={()=>setCropPreset(x)} key={x} className={`rounded border py-2 text-[11px] ${cropPreset===x?"border-indigo-500 bg-indigo-50":"border-slate-200"}`}>{x}</button>)}</div><Range label="Straighten" value={straighten} min={-45} max={45} onChange={setStraighten}/><Range label="Perspective vertical" value={skewY} min={-30} max={30} onChange={setSkewY}/><Range label="Perspective horizontal" value={skewX} min={-30} max={30} onChange={setSkewX}/></div>}
+        {tool==="crop"&&<div className="space-y-4"><div className="grid grid-cols-4 gap-1">{["Free","Original","1:1","4:3","3:2","16:9","4:5","9:16"].map(x=><button onClick={()=>setCropPreset(x)} key={x} className={`rounded border py-2 text-[11px] ${cropPreset===x?"border-indigo-500 bg-indigo-50":"border-slate-200"}`}>{x}</button>)}</div><Range label="Straighten" value={straighten} min={-45} max={45} onChange={setStraighten}/><Range label="Perspective vertical" value={skewY} min={-30} max={30} onChange={setSkewY}/><Range label="Perspective horizontal" value={skewX} min={-30} max={30} onChange={setSkewX}/><button onClick={commitCrop} className="w-full rounded bg-slate-900 py-2 text-xs text-white">Done</button></div>}
         {tool==="frame"&&<div className="space-y-4"><div className="grid grid-cols-3 gap-1">{(["None","Border","Polaroid"] as const).map(x=><button onClick={()=>setBorderMode(x)} className={`rounded border py-2 text-xs ${borderMode===x?"border-indigo-500 bg-indigo-50":"border-slate-200"}`} key={x}>{x}</button>)}</div><label className="block text-xs">Color<input type="color" value={borderColor} onChange={e=>setBorderColor(e.target.value)} className="ml-2"/></label><Range label="Width" value={borderWidth} min={0} max={30} onChange={setBorderWidth}/><Range label="Corner radius" value={borderRadius} min={0} max={50} onChange={setBorderRadius}/></div>}
         {tool==="frame"&&borderMode==="Polaroid"&&<div className="mt-4 space-y-3 border-t border-slate-200 pt-4"><label className="grid gap-1 text-xs">Caption text<input value={captionText} onChange={e=>setCaptionText(e.target.value)} placeholder="e.g., Patna, Dec 2026" className="rounded border px-2 py-2"/></label><label className="block text-xs">Caption color<input type="color" value={captionColor} onChange={e=>setCaptionColor(e.target.value)} className="ml-2"/></label><label className="grid gap-1 text-xs">Font<select value={captionFont} onChange={e=>setCaptionFont(e.target.value as "Sans"|"Serif"|"Handwritten")} className="rounded border p-2"><option>Sans</option><option>Serif</option><option>Handwritten</option></select></label><Range label="Caption size" value={captionSize} min={1} max={8} onChange={setCaptionSize}/></div>}
         {tool==="brush"&&<div className="space-y-4"><label className="block text-xs">Brush color<input type="color" value={brushColor} onChange={e=>setBrushColor(e.target.value)} className="ml-2"/></label><Range label="Brush size" value={brushSize} min={1} max={60} onChange={setBrushSize}/><p className="text-xs text-slate-500">The eraser removes brush strokes only.</p></div>}
